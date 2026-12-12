@@ -1,6 +1,7 @@
 # Stable Diffusion
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/qpp112/Stable-Diffusion/blob/main/notebooks/demo.ipynb)
+[![tests](https://github.com/qpp112/Stable-Diffusion/actions/workflows/tests.yml/badge.svg)](https://github.com/qpp112/Stable-Diffusion/actions/workflows/tests.yml)
 ![python](https://img.shields.io/badge/python-3.9%2B-blue) ![pytorch](https://img.shields.io/badge/PyTorch-2.1%2B-ee4c2c) ![license](https://img.shields.io/badge/license-MIT-green)
 
 A plain-PyTorch implementation of **Stable Diffusion 1.5** and **SDXL**: UNet, VAE, both CLIP
