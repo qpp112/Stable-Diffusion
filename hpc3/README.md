@@ -58,5 +58,18 @@ squeue -u $USER                      # job status
 tail -f slurm-sd-scratch-bench-<jobid>.out
 ```
 
+### Speed study (`docs/performance.md`)
+
+Run the GPU tests interactively first (about 5 minutes); they catch a broken kernel before a long job:
+
+```bash
+srun -p free-gpu --gres=gpu:1 -c 4 --mem=32G -t 01:00:00 --pty /bin/bash -i
+module load python/3.10.2 && source $ENV_DIR/bin/activate && cd /pub/$USER/Stable-Diffusion
+python -m pytest -q tests/test_kernels.py          # GPU tests run here; they are skipped on CPU
+python scripts/benchmark_kernels.py --no-compile   # 1-minute sanity check of the Triton kernel
+exit
+sbatch hpc3/speed.slurm                            # full study, ~2-4 h
+```
+
 Outputs land in `results/` and `outputs/hpc3/`. Copy them to your laptop with
 `rsync -av <ucinetid>@hpc3.rcic.uci.edu:/pub/<ucinetid>/Stable-Diffusion/results/ results/`.

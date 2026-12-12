@@ -240,6 +240,9 @@ python scripts/generate.py --model sd15 --prompt "a lighthouse at dusk" --sample
 Options: `--sampler {ddpm, ddim, dpm1, dpm2m, dpm3m, dpm++1, dpm++2m, dpm++3m}`,
 `--spacing {karras, logsnr, trailing, leading, linspace}`, `--preset {fast, balanced, low, minimal}`,
 plus `--offload`, `--attention`, `--vae-tiling`, `--dtype` to override individual settings.
+Speed options (CUDA): `--norm triton` (fused GroupNorm kernel), `--compile {default, reduce-overhead,
+max-autotune}` (torch.compile, CUDA graphs) and `--quantize int8` (W8A8 linear layers); see
+[docs/performance.md](docs/performance.md).
 
 - **Colab:** open `notebooks/demo.ipynb` (badge above).
 - **UCI HPC3:** step-by-step setup in [`hpc3/README.md`](hpc3/README.md), then `sbatch hpc3/benchmark.slurm` (runs the tests and all experiments).
@@ -257,11 +260,16 @@ sdscratch/
   tokenizer.py          byte-level BPE
   loader.py             safetensors streaming, meta-device construction, OpenCLIP -> HF conversion
   memory.py             offloading + peak-memory tracking
+  kernels/groupnorm.py  fused GroupNorm + bias + SiLU in Triton (stats / finalize / apply kernels)
+  kernels/norm.py       backend switch: PyTorch or the Triton kernel
+  kernels/int8.py       W8A8 INT8 linear layers (torch._int_mm)
+  gpuinfo.py            datasheet peaks (TFLOP/s, GB/s) for roofline percentages
   pipeline.py           text-to-image with classifier-free guidance
   toy.py                Gaussian-mixture diffusion with an exact score
-scripts/                generate, benchmark_memory, compare_samplers, parity_check, toy_gmm
-tests/                  samplers (NumPy only), models + pipeline (tiny configs), tokenizer
-docs/                   samplers.md (derivations), memory.md (memory analysis)
+scripts/                generate, benchmark_memory, compare_samplers, parity_check, toy_gmm,
+                        benchmark_speed, benchmark_kernels, profile_unet
+tests/                  samplers (NumPy only), models + pipeline (tiny configs), tokenizer, kernels
+docs/                   samplers.md (derivations), memory.md (memory analysis), performance.md (speed)
 notebooks/demo.ipynb    Colab demo
 hpc3/                   SLURM jobs for UCI HPC3
 ```

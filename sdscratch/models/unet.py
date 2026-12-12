@@ -27,6 +27,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ..kernels.norm import group_norm_act
 from .attention import attention
 
 
@@ -81,9 +82,11 @@ class ResBlock(nn.Module):
         self.skip_connection = nn.Identity() if out == channels else nn.Conv2d(channels, out, 1)
 
     def forward(self, x: torch.Tensor, emb: torch.Tensor) -> torch.Tensor:
-        h = self.in_layers(x)
-        h = h + self.emb_layers(emb)[:, :, None, None]
-        h = self.out_layers(h)
+        # Same math as in_layers(x) + emb -> out_layers (Dropout(0) is the identity), written out
+        # so the time-embedding add, GroupNorm and SiLU can run as one fused kernel.
+        h = self.in_layers[2](group_norm_act(x, self.in_layers[0], silu=True))
+        e = self.emb_layers(emb)
+        h = self.out_layers[3](group_norm_act(h, self.out_layers[0], bias=e, silu=True))
         return self.skip_connection(x) + h
 
 
@@ -175,7 +178,7 @@ class SpatialTransformer(nn.Module):
     def forward(self, x: torch.Tensor, context: torch.Tensor) -> torch.Tensor:
         b, _, h, w = x.shape
         x_in = x
-        x = self.norm(x)
+        x = group_norm_act(x, self.norm)
         if not self.use_linear:
             x = self.proj_in(x)
         x = x.permute(0, 2, 3, 1).reshape(b, h * w, -1)      # (B, HW, C) tokens
@@ -285,4 +288,4 @@ class UNetModel(nn.Module):
         h = self.middle_block(h, emb, context)
         for blk in self.output_blocks:
             h = blk(torch.cat([h, skips.pop()], dim=1), emb, context)
-        return self.out(h)
+        return self.out[2](group_norm_act(h, self.out[0], silu=True))

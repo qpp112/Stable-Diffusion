@@ -19,6 +19,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ..kernels.norm import group_norm_act
 from .attention import attention
 
 
@@ -56,8 +57,8 @@ class ResnetBlock(nn.Module):
             self.nin_shortcut = nn.Conv2d(cin, cout, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        h = self.conv1(F.silu(self.norm1(x)))
-        h = self.conv2(F.silu(self.norm2(h)))
+        h = self.conv1(group_norm_act(x, self.norm1, silu=True))
+        h = self.conv2(group_norm_act(h, self.norm2, silu=True))
         if hasattr(self, "nin_shortcut"):
             x = self.nin_shortcut(x)
         return x + h
@@ -76,7 +77,7 @@ class AttnBlock(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         b, c, h, w = x.shape
-        y = self.norm(x)
+        y = group_norm_act(x, self.norm)
         tok = lambda t: t.reshape(b, c, h * w).transpose(1, 2)  # noqa: E731  (B, HW, C)
         out = attention(tok(self.q(y)), tok(self.k(y)), tok(self.v(y)), heads=1)
         return x + self.proj_out(out.transpose(1, 2).reshape(b, c, h, w))
@@ -144,7 +145,7 @@ class Encoder(nn.Module):
             if hasattr(level, "downsample"):
                 h = level.downsample(h)
         h = self.mid(h)
-        return self.conv_out(F.silu(self.norm_out(h)))
+        return self.conv_out(group_norm_act(h, self.norm_out, silu=True))
 
 
 class Decoder(nn.Module):
@@ -175,7 +176,7 @@ class Decoder(nn.Module):
                 h = blk(h)
             if hasattr(level, "upsample"):
                 h = level.upsample(h)
-        return self.conv_out(F.silu(self.norm_out(h)))
+        return self.conv_out(group_norm_act(h, self.norm_out, silu=True))
 
 
 def _feather(n: int, ramp: int, start: bool, end: bool, device) -> torch.Tensor:

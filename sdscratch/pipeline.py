@@ -15,8 +15,9 @@ from typing import Callable, Optional, Sequence, Union
 import torch
 
 from .configs import ModelSpec
+from .kernels import quantize_unet_int8, set_norm_backend
 from .loader import Components, load_components, resolve_checkpoint
-from .memory import MemoryReport, Offloader, track
+from .memory import MemoryReport, Offloader, empty_cache, track
 from .models.attention import set_attention_backend
 from .models.unet import timestep_embedding
 from .samplers import NoiseSchedule, get_sampler
@@ -33,6 +34,14 @@ class MemoryOptions:
     vae_overlap: int = 16
     cfg_mode: str = "batch"          # "batch": cond+uncond in one UNet call; "sequential": two calls
     channels_last: bool = False
+    # speed options (see docs/performance.md)
+    norm: str = "torch"              # "torch" | "triton": fused GroupNorm(+bias)+SiLU kernel
+    compile: str = "none"            # "none" | "default" | "reduce-overhead" (CUDA graphs) | "max-autotune" | ...
+    quantize: str = "none"           # "none" | "int8": W8A8 transformer linears (irreversible until reload)
+
+
+COMPILE_MODES = ("none", "default", "reduce-overhead", "max-autotune", "max-autotune-no-cudagraphs")
+QUANTIZE_MODES = ("none", "int8")
 
 
 PRESETS = {
@@ -88,6 +97,9 @@ class StableDiffusion:
         self.schedule = NoiseSchedule()   # SD 1.5 and SDXL: scaled_linear, 0.00085 -> 0.012, T = 1000
         self.offloader = Offloader(self.device)
         self.memory = MemoryOptions()
+        self._unet_fn: Callable = self.unet   # the UNet or its torch.compile'd wrapper
+        self._cudagraphs = False
+        self._quantized = False
         self.set_memory_options(memory or MemoryOptions())
 
     # ------------------------------------------------------------------ loading
@@ -108,11 +120,38 @@ class StableDiffusion:
 
     def set_memory_options(self, memory: Optional[MemoryOptions] = None, **overrides) -> None:
         memory = replace(memory or self.memory, **overrides)
+        if memory.compile not in COMPILE_MODES:
+            raise ValueError(f"compile must be one of {COMPILE_MODES}")
+        if memory.quantize not in QUANTIZE_MODES:
+            raise ValueError(f"quantize must be one of {QUANTIZE_MODES}")
+        if memory.compile != "none" and memory.offload != "none":
+            raise ValueError("torch.compile needs offload='none': offload hooks move weights inside the forward pass")
+        if memory.quantize == "none" and self._quantized:
+            raise ValueError("the UNet is already INT8-quantized; reload the model to get fp16 weights back")
         self.memory = memory
         set_attention_backend(memory.attention, memory.attention_slice_size)
+        set_norm_backend(memory.norm)
         self.offloader.mode = memory.offload
         self.unet.to(memory_format=torch.channels_last if memory.channels_last else torch.contiguous_format)
         self.offloader.place([*self.text_encoders, self.unet, self.vae], self.unet)
+        if memory.quantize == "int8" and not self._quantized:
+            quantize_unet_int8(self.unet)      # on whatever device the UNet now lives on
+            self._quantized = True
+            empty_cache(self.device)
+        self._unet_fn, self._cudagraphs = self.unet, False
+        if memory.compile != "none":
+            mode = None if memory.compile == "default" else memory.compile
+            self._unet_fn = torch.compile(self.unet, mode=mode, dynamic=False)
+            self._cudagraphs = memory.compile in ("reduce-overhead", "max-autotune")
+
+    def _call_unet(self, *args) -> torch.Tensor:
+        if not self._cudagraphs:
+            return self._unet_fn(*args)
+        # CUDA graphs reuse their output buffers on the next replay, so copy the result out.
+        mark = getattr(torch.compiler, "cudagraph_mark_step_begin", None)
+        if mark is not None:
+            mark()
+        return self._unet_fn(*args).clone()
 
     # ---------------------------------------------------------------- prompting
     def _tokens(self, prompts: Sequence[str], pad_id: int) -> torch.Tensor:
@@ -136,7 +175,7 @@ class StableDiffusion:
 
     # --------------------------------------------------------------- denoising
     def _eps_fn(self, cond: Conditioning, uncond: Optional[Conditioning], guidance: float) -> Callable:
-        unet, dtype, mem = self.unet, self.dtype, self.memory
+        unet, dtype, mem = self._call_unet, self.dtype, self.memory
         if uncond is not None and mem.cfg_mode == "batch":
             ctx2 = torch.cat([uncond.context, cond.context])
             y2 = None if cond.y is None else torch.cat([uncond.y, cond.y])

@@ -44,11 +44,16 @@ def main():
     p.add_argument("--attention", choices=["sdpa", "sliced", "naive"])
     p.add_argument("--vae-tiling", choices=["auto", "on", "off"], default="auto")
     p.add_argument("--dtype", choices=sorted(DTYPES))
+    p.add_argument("--norm", choices=["torch", "triton"], help="triton = fused GroupNorm+SiLU kernel")
+    p.add_argument("--compile", choices=["none", "default", "reduce-overhead", "max-autotune"],
+                   help="torch.compile the UNet (reduce-overhead = CUDA graphs; needs --offload none)")
+    p.add_argument("--quantize", choices=["none", "int8"], help="int8 = W8A8 transformer linear layers")
     p.add_argument("--device")
     p.add_argument("--out", default="outputs")
     a = p.parse_args()
 
-    overrides = {k: v for k, v in dict(offload=a.offload, attention=a.attention).items() if v}
+    overrides = {k: v for k, v in dict(offload=a.offload, attention=a.attention, norm=a.norm,
+                                       compile=a.compile, quantize=a.quantize).items() if v}
     if a.vae_tiling != "auto":
         overrides["vae_tiling"] = a.vae_tiling == "on"
     mem = replace(PRESETS[a.preset], **overrides)   # decided before loading, so weights never overflow the GPU
