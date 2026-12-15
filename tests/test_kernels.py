@@ -148,6 +148,8 @@ def test_compile_options_are_validated():
         pipe.set_memory_options(MemoryOptions(compile="default", offload="model"))
     with pytest.raises(ValueError, match="compile"):
         pipe.set_memory_options(MemoryOptions(compile="fastest"))
+    with pytest.raises(ValueError, match="compile_scope"):
+        pipe.set_memory_options(MemoryOptions(compile="default", compile_scope="half"))
     pipe.set_memory_options(MemoryOptions(quantize="int8"))
     with pytest.raises(ValueError, match="INT8"):
         pipe.set_memory_options(MemoryOptions())
@@ -207,8 +209,9 @@ def test_int8_linear_on_gpu_uses_int_mm():
 
 @cuda
 @pytest.mark.parametrize("opts", [dict(norm="triton"), dict(compile="default"),
+                                  dict(compile="default", compile_scope="full"),
                                   dict(compile="reduce-overhead", norm="triton")],
-                         ids=["triton", "compile", "cudagraphs+triton"])
+                         ids=["triton", "compile-blocks", "compile-full", "cudagraphs+triton"])
 def test_speed_options_keep_the_result_on_gpu(opts):
     from sdscratch.models import AutoencoderKL, CLIPTextModel
     from sdscratch.loader import Components
@@ -220,12 +223,18 @@ def test_speed_options_keep_the_result_on_gpu(opts):
     comps = Components(spec, UNetModel(spec.unet).eval(), AutoencoderKL(spec.vae).eval(),
                        [CLIPTextModel(c).eval() for c in spec.text_encoders])
     pipe = StableDiffusion(comps, FakeTokenizer(), "cuda", torch.float32)
-    ref = pipe("a red cube", negative_prompt="blurry", steps=4, seed=3, progress=False).latents
-    pipe.set_memory_options(MemoryOptions(**opts))
+    # fp32 without TF32, so differences come only from reordered arithmetic. Inductor's fused kernels
+    # reduce in a different order than eager PyTorch: ~1.2e-3 after 4 steps was seen on an A30.
+    tf32 = (torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32)
+    torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
+    tol = 5e-3 if "compile" in opts else 1e-3
     try:
+        ref = pipe("a red cube", negative_prompt="blurry", steps=4, seed=3, progress=False).latents
+        pipe.set_memory_options(MemoryOptions(**opts))
         for _ in range(2):    # second call replays the compiled graph / CUDA graph
             out = pipe("a red cube", negative_prompt="blurry", steps=4, seed=3, progress=False).latents
             err = ((out - ref).abs().max() / ref.abs().max()).item()
-            assert err < 1e-3, (opts, err)
+            assert err < tol, (opts, err)
     finally:
+        torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = tf32
         pipe.set_memory_options(MemoryOptions())

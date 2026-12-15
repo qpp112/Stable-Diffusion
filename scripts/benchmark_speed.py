@@ -27,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 # Rows after 1 all include cuDNN autotuning (torch.backends.cudnn.benchmark) and are not cumulative.
+# torch.compile rows compile each UNet block separately unless they say "full-UNet graph".
 CUDNN = dict(cudnn_benchmark=True)
 ROWS = [
     ("fp16 + SDPA, eager (baseline)", dict()),
@@ -39,6 +40,7 @@ ROWS = [
     ("torch.compile + CUDA graphs + channels_last", dict(CUDNN, compile="reduce-overhead", channels_last=True)),
     ("INT8 W8A8, eager", dict(CUDNN, quantize="int8")),
     ("INT8 W8A8 + torch.compile + CUDA graphs", dict(CUDNN, quantize="int8", compile="reduce-overhead")),
+    ("torch.compile, one full-UNet graph", dict(CUDNN, compile="default", compile_scope="full")),
 ]
 AUTOTUNE = [("torch.compile max-autotune", dict(CUDNN, compile="max-autotune"))]
 
@@ -56,7 +58,7 @@ def worker(cfg: dict) -> dict:
     torch.backends.cudnn.benchmark = bool(cfg.get("cudnn_benchmark"))
     mem = MemoryOptions(attention="sdpa", channels_last=bool(cfg.get("channels_last")),
                         norm=cfg.get("norm", "torch"), compile=cfg.get("compile", "none"),
-                        quantize=cfg.get("quantize", "none"))
+                        quantize=cfg.get("quantize", "none"), compile_scope=cfg.get("compile_scope", "blocks"))
     result = {"gpu": torch.cuda.get_device_name(0), "torch": torch.__version__}
     try:
         import triton

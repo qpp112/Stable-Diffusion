@@ -92,13 +92,22 @@ channels, and groups split over 64 chunks.
 
 - `compile="default"`: Inductor generates fused Triton kernels for the elementwise and normalisation
   ops between the cuDNN convolutions, cuBLAS GEMMs and attention.
-- `compile="reduce-overhead"`: also records the whole UNet call as a CUDA graph and replays it, so
-  launching every kernel of the step (the profiler counts them) becomes one graph launch. The CUDA graph reuses its output
-  buffer on the next replay, so `StableDiffusion._call_unet` copies the output out. Without that copy,
-  the multistep solvers' stored history would be silently overwritten.
+- `compile="reduce-overhead"`: also records the compiled code as CUDA graphs and replays them, so
+  the kernels of a step no longer have to be launched one by one from Python. The CUDA graph reuses
+  its output buffers on the next replay, so `StableDiffusion._call_unet` copies the UNet output
+  out. Without that copy, the multistep solvers' stored history would be silently overwritten.
 - Constraints: offloading is rejected (its hooks move weights inside the forward pass), and shapes
   must not change. Compilation happens on the first call, so the benchmark reports it separately
   as warm-up time.
+
+**Block-wise ("regional") compilation is the default** (`compile_scope="blocks"`). Each input,
+middle and output block of the UNet is compiled as its own graph with `nn.Module.compile`. The
+whole-UNet graph (`compile_scope="full"`) fails for SDXL on Python 3.10 with
+`SystemError: excessive stack use: stack is 3368 deep`. CPython 3.10 refuses to compile a function
+whose stack would be deeper than 3,000 entries. The likely source is that the whole-UNet graph takes
+every weight tensor of SDXL's UNet (about 1,700) as an input. The largest SDXL block has only a few
+hundred, so block-wise compilation stays far below the limit. It also compiles faster, and the
+cost is that Inductor cannot fuse across block boundaries. The speed ladder runs both scopes.
 
 ## 4. INT8 (W8A8)
 

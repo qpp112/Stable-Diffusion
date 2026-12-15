@@ -37,11 +37,26 @@ class MemoryOptions:
     # speed options (see docs/performance.md)
     norm: str = "torch"              # "torch" | "triton": fused GroupNorm(+bias)+SiLU kernel
     compile: str = "none"            # "none" | "default" | "reduce-overhead" (CUDA graphs) | "max-autotune" | ...
+    compile_scope: str = "blocks"    # "blocks": compile each UNet block separately | "full": one graph
     quantize: str = "none"           # "none" | "int8": W8A8 transformer linears (irreversible until reload)
 
 
 COMPILE_MODES = ("none", "default", "reduce-overhead", "max-autotune", "max-autotune-no-cudagraphs")
 QUANTIZE_MODES = ("none", "int8")
+COMPILE_SCOPES = ("blocks", "full")
+
+
+def _raise_recompile_limit(n: int) -> None:
+    """Block-wise compilation caches one graph per UNet block under the same code object
+    (``nn.Module._call_impl``), so dynamo's per-code recompile limit (default 8) must be raised."""
+    import torch._dynamo
+
+    for name in ("recompile_limit", "cache_size_limit"):     # renamed in newer PyTorch
+        try:
+            if getattr(torch._dynamo.config, name) < n:
+                setattr(torch._dynamo.config, name, n)
+        except AttributeError:
+            pass
 
 
 PRESETS = {
@@ -122,6 +137,8 @@ class StableDiffusion:
         memory = replace(memory or self.memory, **overrides)
         if memory.compile not in COMPILE_MODES:
             raise ValueError(f"compile must be one of {COMPILE_MODES}")
+        if memory.compile_scope not in COMPILE_SCOPES:
+            raise ValueError(f"compile_scope must be one of {COMPILE_SCOPES}")
         if memory.quantize not in QUANTIZE_MODES:
             raise ValueError(f"quantize must be one of {QUANTIZE_MODES}")
         if memory.compile != "none" and memory.offload != "none":
@@ -138,11 +155,30 @@ class StableDiffusion:
             quantize_unet_int8(self.unet)      # on whatever device the UNet now lives on
             self._quantized = True
             empty_cache(self.device)
+        self._uncompile_blocks()
         self._unet_fn, self._cudagraphs = self.unet, False
         if memory.compile != "none":
             mode = None if memory.compile == "default" else memory.compile
-            self._unet_fn = torch.compile(self.unet, mode=mode, dynamic=False)
+            if memory.compile_scope == "full":
+                # One graph for the whole UNet. On Python 3.10 this fails for SDXL with "excessive stack
+                # use" (CPython's 3,000-entry limit), likely from its ~1.7k weight inputs.
+                self._unet_fn = torch.compile(self.unet, mode=mode, dynamic=False)
+            else:
+                # Regional compilation: each input/middle/output block becomes its own graph
+                # (at most a few hundred inputs), compiled in place with nn.Module.compile.
+                blocks = self._unet_blocks()
+                _raise_recompile_limit(4 * len(blocks))
+                for blk in blocks:
+                    blk.compile(mode=mode, dynamic=False)
             self._cudagraphs = memory.compile in ("reduce-overhead", "max-autotune")
+
+    def _unet_blocks(self) -> list:
+        return [*self.unet.input_blocks, self.unet.middle_block, *self.unet.output_blocks]
+
+    def _uncompile_blocks(self) -> None:
+        for blk in self._unet_blocks():
+            if getattr(blk, "_compiled_call_impl", None) is not None:
+                blk._compiled_call_impl = None
 
     def _call_unet(self, *args) -> torch.Tensor:
         if not self._cudagraphs:
