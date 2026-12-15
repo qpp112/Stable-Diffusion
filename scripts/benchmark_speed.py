@@ -113,6 +113,8 @@ def main():
                     help="row indices to run (row 0 is always added: it is the reference)")
     ap.add_argument("--autotune", action="store_true", help="add torch.compile mode=max-autotune (long compile)")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--resume", action="store_true",
+                    help="keep rows already saved in <out>.partial.json (after a preempted job)")
     ap.add_argument("--worker", help=argparse.SUPPRESS)
     a = ap.parse_args()
 
@@ -124,9 +126,19 @@ def main():
     out = a.out or os.path.join(ROOT, "results", f"speed_{a.model}_{size}")
     rows_all = ROWS + (AUTOTUNE if a.autotune else [])
     idx = sorted(set([0] + list(a.only))) if a.only else list(range(len(rows_all)))
+    partial = out + ".partial.json"            # rewritten after every row, deleted at the end
+    done = {}
+    if a.resume and os.path.exists(partial):
+        with open(partial) as f:
+            done = {r["index"]: r for r in json.load(f)}
+        print(f"resuming: rows {sorted(done)} already done", flush=True)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     rows = []
     for i in idx:
         name, opts = rows_all[i]
+        if i in done and done[i].get("config") == name:
+            rows.append(done[i])
+            continue
         cfg = dict(opts, model=a.model, checkpoint=a.checkpoint, size=size, steps=a.steps, repeats=a.repeats,
                    prompt=a.prompt, image=os.path.join(out + "_images", f"{i}.png"))
         print(f"\n=== [{i}] {name}", flush=True)
@@ -137,6 +149,8 @@ def main():
             res["stderr_tail"] = proc.stderr[-2000:]
         res.update(config=name, index=i, image=cfg["image"])
         rows.append(res)
+        with open(partial, "w") as f:
+            json.dump(rows, f, indent=1)
         print({k: res.get(k) for k in ("status", "unet_s_per_step", "vae_s", "total_s", "peak_gb", "warmup_s",
                                         "error")}, flush=True)
 
@@ -146,9 +160,10 @@ def main():
             r["speedup"] = base["unet_s_per_step"] / r["unet_s_per_step"]
             r["psnr_db"] = psnr(base["image"], r["image"])
 
-    os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out + ".json", "w") as f:
         json.dump(rows, f, indent=1)
+    if os.path.exists(partial):
+        os.remove(partial)
 
     meta = next((r for r in rows if r.get("gpu")), {})
     lines = [f"**{a.model.upper()} {size}x{size}, {a.steps} DPM-Solver++(2M) steps, CFG on, fp16, "

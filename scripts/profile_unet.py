@@ -150,6 +150,8 @@ def main():
     ap.add_argument("--iters", type=int, default=10)
     ap.add_argument("--peak-tflops", type=float, help="override the datasheet FP16 tensor-core peak")
     ap.add_argument("--out")
+    ap.add_argument("--resume", action="store_true",
+                    help="keep configs already saved in <out>.partial.json (after a preempted job)")
     ap.add_argument("--worker", help=argparse.SUPPRESS)
     a = ap.parse_args()
 
@@ -165,8 +167,17 @@ def main():
     if "eager" in configs:                      # eager first: its FLOP count is used for every row
         configs.remove("eager")
         configs.insert(0, "eager")
+    partial = out + ".partial.json"
     results, flops = {}, None
+    if a.resume and os.path.exists(partial):
+        with open(partial) as f:
+            results = json.load(f)
+        flops = next((r["flops"] for r in results.values() if r.get("flops")), None)
+        print(f"resuming: {sorted(results)} already done", flush=True)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     for name in configs:
+        if name in results:
+            continue
         cfg = dict(CONFIGS[name], name=name, model=a.model, checkpoint=a.checkpoint, size=size,
                    warmup=a.warmup, iters=a.iters, count_flops=(name == "eager"))
         print(f"\n=== {name}", flush=True)
@@ -177,12 +188,16 @@ def main():
             r["stderr_tail"] = proc.stderr[-2000:]
         flops = r.get("flops", flops)
         results[name] = r
+        with open(partial, "w") as f:
+            json.dump(results, f, indent=1)
         print({k: r.get(k) for k in ("status", "wall_ms", "busy_ms", "launches", "error")}, flush=True)
 
     gpu = next((r["gpu"] for r in results.values() if r.get("gpu")), "?")
     peak = a.peak_tflops or gpu_peaks(gpu)[0]
     with open(out + ".json", "w") as f:
         json.dump({"gpu": gpu, "peak_fp16_tflops": peak, "flops_per_step": flops, "configs": results}, f, indent=1)
+    if os.path.exists(partial):
+        os.remove(partial)
 
     ok = [(n, r) for n, r in results.items() if r.get("status") == "ok"]
     lines = [f"**{a.model.upper()} UNet, {size}x{size}, one CFG-batched call (batch 2), fp16. GPU: {gpu}"

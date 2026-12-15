@@ -1,7 +1,10 @@
 #!/bin/bash
 # Speed study (docs/performance.md):   sbatch hpc3/speed.slurm
 # GPU tests -> GroupNorm kernel micro-benchmark -> profiler breakdowns -> end-to-end speed ladders.
-# Each script writes its own results/ files, so a preempted job only loses the step that was running.
+#
+# free-gpu jobs can be preempted at any moment. This script is safe to resubmit unchanged:
+# finished steps leave a marker in outputs/speed_done/ and are skipped, and the profiler and
+# ladders resume config by config from results/*.partial.json. Start over: rm -r outputs/speed_done
 #SBATCH --job-name=sd-speed
 #SBATCH --partition=free-gpu
 #SBATCH --gres=gpu:A30:1             # same GPU as the README's memory numbers; use gpu:1 if the queue is long
@@ -19,9 +22,18 @@ export TORCHINDUCTOR_CACHE_DIR=/pub/$USER/.cache/inductor
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
 python -c "import torch, triton; print('torch', torch.__version__, '| triton', triton.__version__)"
 
-python -m pytest -q tests/test_kernels.py tests/test_models.py
-python scripts/benchmark_kernels.py
-python scripts/profile_unet.py --model sdxl --size 1024
-python scripts/profile_unet.py --model sd15 --size 512
-python scripts/benchmark_speed.py --model sd15 --size 512 --steps 20
-python scripts/benchmark_speed.py --model sdxl --size 1024 --steps 20 --autotune
+DONE=outputs/speed_done
+mkdir -p "$DONE"
+step() {                             # step <name> <command...>: run once; a marker records success
+    local name=$1; shift
+    if [ -f "$DONE/$name" ]; then echo "=== skip $name (done)"; return; fi
+    echo "=== $name"
+    "$@" && touch "$DONE/$name"
+}
+
+step tests     python -m pytest -q tests/test_kernels.py tests/test_models.py
+step kernels   python scripts/benchmark_kernels.py
+step prof_sdxl python scripts/profile_unet.py --model sdxl --size 1024 --resume
+step prof_sd15 python scripts/profile_unet.py --model sd15 --size 512 --resume
+step speed_sd15 python scripts/benchmark_speed.py --model sd15 --size 512 --steps 20 --resume
+step speed_sdxl python scripts/benchmark_speed.py --model sdxl --size 1024 --steps 20 --autotune --resume

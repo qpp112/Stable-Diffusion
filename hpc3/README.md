@@ -71,5 +71,10 @@ exit
 sbatch hpc3/speed.slurm                            # full study, ~2-4 h
 ```
 
+free-gpu jobs are cancelled when a paying user needs the GPU (`CANCELLED ... DUE TO PREEMPTION` at
+the end of the log). Just run `sbatch hpc3/speed.slurm` again: finished steps are skipped (markers in
+`outputs/speed_done/`), and the profiler and speed ladders continue from the last saved
+configuration. To start from scratch: `rm -r outputs/speed_done results/*.partial.json`.
+
 Outputs land in `results/` and `outputs/hpc3/`. Copy them to your laptop with
 `rsync -av <ucinetid>@hpc3.rcic.uci.edu:/pub/<ucinetid>/Stable-Diffusion/results/ results/`.
