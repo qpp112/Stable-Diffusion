@@ -32,6 +32,12 @@ offload + tiled VAE).
   denoising step on an NVIDIA A30. It still runs with the allocator capped at 8 GiB, like a consumer card.
   Block-wise offloading brings it to **1.5 GiB**, but each step is about 10x slower. These numbers are
   measured, not estimated ([results](#memory-at-1024x1024)).
+- **Profiled, then sped up with a custom Triton kernel and `torch.compile`.** The profiler shows
+  SDXL's UNet at 40% of the A30's FP16 peak, with half its time in matrix multiplications. A fused
+  GroupNorm + time-embedding + SiLU kernel runs 3.3-5.5x faster than PyTorch at SDXL shapes (up to
+  59% of peak memory bandwidth) and cuts VAE decoding by 18-28%. Block-wise `torch.compile` makes a
+  denoising step 1.16x faster for SDXL at 1024 px and up to 1.50x for SD 1.5 at 512 px
+  ([speed](#speed-on-an-a30)).
 - **Every component implemented in this repo**, with parameter names that mirror the original
   `ldm`/`sgm` code, so the official single-file checkpoints load with `strict=True`. The parameter
   counts match the released models exactly (UNet 859,520,964 / 2,567,463,684; VAE 83,653,863;
@@ -50,9 +56,10 @@ offload + tiled VAE).
   one at a time and *assigned*, so SDXL loads with ~7 GB of host RAM instead of more than 10 GB.
 - **Reproducible experiments:** an exact-score toy study (CPU), a VRAM/speed ladder that can
   emulate an 8 GB card on a bigger GPU, a sampler grid on the real model, and a numerical parity check
-  against `diffusers`. Each one is a single script. The results here come from one SLURM job on UCI's
-  HPC3 cluster (log in [`results/hpc3_job_log.txt`](results/hpc3_job_log.txt)); a Colab notebook is
-  included too.
+  against `diffusers`. Each one is a single script. The memory, sampler and parity results come from
+  one SLURM job on UCI's HPC3 cluster (log in [`results/hpc3_job_log.txt`](results/hpc3_job_log.txt)),
+  the speed results from the resumable `hpc3/speed.slurm` (logs in
+  [`results/hpc3_speed_job_log.txt`](results/hpc3_speed_job_log.txt)); a Colab notebook is included too.
 
 ## Results
 
@@ -142,6 +149,37 @@ repeats the subject. SDXL, trained at 1024 px, doesn't (same prompt, same seed):
   block-wise offload (1.5 GiB).
 
 The capped results are in [`results/memory_sdxl_1024_limit8gb.md`](results/memory_sdxl_1024_limit8gb.md).
+
+### Speed on an A30
+
+Measured on the same A30: 20 DPM-Solver++(2M) steps with classifier-free guidance, median of 3 runs.
+Each row runs in its own process (`python scripts/benchmark_speed.py --model sdxl`); PSNR compares
+the image with the first row. Full analysis, profiles and kernel benchmarks: [docs/performance.md](docs/performance.md).
+
+![SDXL speed ladder](results/speed_sdxl_1024.png)
+
+| UNet time per step (speed-up) | SDXL, 1024 px | SD 1.5, 512 px |
+|---|---:|---:|
+| fp16 + SDPA, eager | 215 ms | 45.1 ms |
+| + cuDNN autotuning + channels_last | 210 ms (1.02x) | 36.7 ms (1.23x) |
+| + cuDNN autotuning + fused Triton GroupNorm | 200 ms (1.07x) | 42.8 ms (1.05x) |
+| `torch.compile` (block-wise) | **185 ms (1.16x)** | 32.2 ms (1.40x) |
+| `torch.compile` + CUDA graphs + channels_last | 187 ms (1.15x) | **30.1 ms (1.50x)** |
+| INT8 W8A8 linear layers + `torch.compile` | 191 ms (1.13x) | 32.9 ms (1.37x) |
+
+- **Where the time goes decides what helps.** `scripts/profile_unet.py` shows SDXL's UNet spending 49%
+  of its GPU time in cuBLAS matrix multiplications, so fusion can only trim the rest. SD 1.5 at
+  512 px is 41% convolutions, which is why NHWC layout and compilation help it more.
+- **The fused GroupNorm kernel** (`sdscratch/kernels/groupnorm.py`) is 3.3-5.5x faster than PyTorch's
+  GroupNorm + add + SiLU and beats Inductor's own fused kernel on 7 of 8 tested shapes. Its biggest
+  end-to-end effect is the VAE decode: 827 -> 677 ms for SDXL and 66 -> 48 ms for SD 1.5.
+- **CUDA graphs barely matter here:** the GPU is idle only 1-3% of each step.
+- **INT8 saves memory, not time,** on this GPU: the SDXL UNet's weights drop from 4.78 to 2.73 GiB at
+  fp16 speed. The SDXL image stays close to fp16 (32 dB); SD 1.5's keeps the scene but changes details.
+- **Whole-UNet compilation fails for SDXL on Python 3.10** (`excessive stack use`), so the UNet is
+  compiled block by block.
+- **The fastest fp16 settings don't change the picture** beyond the 44-50 dB noise floor seen
+  between equivalent kernels.
 
 ### Sampler comparison on the real model
 

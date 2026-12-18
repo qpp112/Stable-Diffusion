@@ -1,0 +1,255 @@
+# Speed study on UCI HPC3 (free-gpu partition, NVIDIA A30), branch speed, December 2026
+# hpc3/speed.slurm resubmitted after each preemption; finished steps are skipped and ladders resume.
+# Jobs: 60617855 (tests + kernel benchmark), 60618946 (profiles), 60622621 + 60750533-35 (speed ladders).
+
+################ job 60617855 ################
+name, memory.total [MiB], driver_version
+NVIDIA A30, 24576 MiB, 580.82.07
+torch 2.14.1+cu126 | triton 3.8.0
+............................................                             [100%]
+44 passed in 128.07s (0:02:08)
+SDXL UNet lvl 0 @1024, ResBlock {'pytorch': {'us': 576.5119791030884, 'gbps': 72.75311098522725, 'rel_err': 0.0007744792965240777}, 'inductor': {'us': 149.50400590896606, 'gbps': 280.54793411715923, 'rel_err': 0.0002756290487013757}, 'triton': {'us': 105.47199845314026, 'gbps': 397.6699087448761, 'rel_err': 0.0002756290487013757}}
+SDXL UNet lvl 1 @1024, ResBlock {'pytorch': {'us': 295.9359884262085, 'gbps': 70.86505467458292, 'rel_err': 0.0007792233373038471}, 'inductor': {'us': 75.77600330114365, 'gbps': 276.75674469998717, 'rel_err': 0.00027007621247321367}, 'triton': {'us': 61.43999844789505, 'gbps': 341.33334195613884, 'rel_err': 0.00027007621247321367}}
+SDXL UNet lvl 2 @1024, ResBlock {'pytorch': {'us': 143.36000382900238, 'gbps': 73.14285518928455, 'rel_err': 0.000881441228557378}, 'inductor': {'us': 47.10400104522705, 'gbps': 222.60869071253768, 'rel_err': 0.0003173529403284192}, 'triton': {'us': 43.007999658584595, 'gbps': 243.8095257449853, 'rel_err': 0.0003173529403284192}}
+SDXL UNet decoder skip-concat {'pytorch': {'us': 245.7599937915802, 'gbps': 85.33333548903471, 'rel_err': 0.000557806168217212}, 'inductor': {'us': 78.84799689054489, 'gbps': 265.9740364629962, 'rel_err': 0.00028248937451280653}, 'triton': {'us': 58.368001133203514, 'gbps': 359.29823863832877, 'rel_err': 0.00028248937451280653}}
+SD 1.5 UNet lvl 0 @512, ResBlock {'pytorch': {'us': 134.14399325847626, 'gbps': 78.16794285969586, 'rel_err': 0.0008848080178722739}, 'inductor': {'us': 44.03200000524521, 'gbps': 238.1395348553531, 'rel_err': 0.00031829418730922043}, 'triton': {'us': 38.91199827194214, 'gbps': 269.4736961776865, 'rel_err': 0.00031829418730922043}}
+SD 1.5 UNet lvl 3 @512, ResBlock {'pytorch': {'us': 39.93599861860275, 'gbps': 16.410256977891724, 'rel_err': 0.0008610687800683081}, 'inductor': {'us': 14.336000196635723, 'gbps': 45.714285087258546, 'rel_err': 0.00034518350730650127}, 'triton': {'us': 22.52800017595291, 'gbps': 29.09090886369717, 'rel_err': 0.00034518350730650127}}
+VAE decoder 512 ch @256 px (fp32) {'pytorch': {'us': 2238.464117050171, 'gbps': 119.91948137803608, 'rel_err': 0.0}, 'inductor': {'us': 531.9679975509644, 'gbps': 504.60827951268425, 'rel_err': 2.5602616915421095e-07}, 'triton': {'us': 503.8080215454102, 'gbps': 532.8129853442694, 'rel_err': 3.200327114427637e-07}}
+VAE decoder 256 ch @512 px (fp32) {'pytorch': {'us': 3662.3359918594356, 'gbps': 146.59247900611672, 'rel_err': 0.0}, 'inductor': {'us': 1002.4960041046143, 'gbps': 535.5342163977099, 'rel_err': 3.24052081168702e-07}, 'triton': {'us': 979.9680113792421, 'gbps': 547.8453436907483, 'rel_err': 3.24052081168702e-07}}
+**GroupNorm + bias + SiLU, GPU: NVIDIA A30 (peak DRAM 933 GB/s), torch 2.14.1+cu126**
+
+| Shape | N x C x H x W | dtype | pytorch us (GB/s) | inductor us (GB/s) | triton us (GB/s) | Triton vs PyTorch | Triton % of peak BW | Triton rel. err |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| SDXL UNet lvl 0 @1024, ResBlock | 2x320x128x128 | fp16 | 577 (73) | 150 (281) | 105 (398) | 5.47x | 43% | 2.8e-04 |
+| SDXL UNet lvl 1 @1024, ResBlock | 2x640x64x64 | fp16 | 296 (71) | 76 (277) | 61 (341) | 4.82x | 37% | 2.7e-04 |
+| SDXL UNet lvl 2 @1024, ResBlock | 2x1280x32x32 | fp16 | 143 (73) | 47 (223) | 43 (244) | 3.33x | 26% | 3.2e-04 |
+| SDXL UNet decoder skip-concat | 2x2560x32x32 | fp16 | 246 (85) | 79 (266) | 58 (359) | 4.21x | 39% | 2.8e-04 |
+| SD 1.5 UNet lvl 0 @512, ResBlock | 2x320x64x64 | fp16 | 134 (78) | 44 (238) | 39 (269) | 3.45x | 29% | 3.2e-04 |
+| SD 1.5 UNet lvl 3 @512, ResBlock | 2x1280x8x8 | fp16 | 40 (16) | 14 (46) | 23 (29) | 1.77x | 3% | 3.5e-04 |
+| VAE decoder 512 ch @256 px (fp32) | 1x512x256x256 | fp32 | 2238 (120) | 532 (505) | 504 (533) | 4.44x | 57% | 3.2e-07 |
+| VAE decoder 256 ch @512 px (fp32) | 1x256x512x512 | fp32 | 3662 (147) | 1002 (536) | 980 (548) | 3.74x | 59% | 3.2e-07 |
+
+=== eager
+{'status': 'ok', 'wall_ms': 209.16629660059698, 'busy_ms': 208.2266960000002, 'launches': 2209.0, 'error': None}
+
+=== channels_last
+{'status': 'ok', 'wall_ms': 212.87148600094952, 'busy_ms': 211.8369351000009, 'launches': 2156.0, 'error': None}
+
+=== triton
+[2026-12-15T11:07:22.438] error: *** JOB 60617855 ON hpc3-gpu-l54-07 CANCELLED AT 2026-12-15T11:07:22 DUE TO PREEMPTION ***
+
+################ job 60618946 ################
+name, memory.total [MiB], driver_version
+NVIDIA A30, 24576 MiB, 580.82.07
+torch 2.14.1+cu126 | triton 3.8.0
+=== skip tests (done)
+=== skip kernels (done)
+=== prof_sdxl
+
+=== eager
+{'status': 'ok', 'wall_ms': 206.98542680038372, 'busy_ms': 205.47280579999978, 'launches': 2208.0, 'error': None}
+
+=== channels_last
+{'status': 'ok', 'wall_ms': 209.7438572003739, 'busy_ms': 208.47790280000171, 'launches': 2157.0, 'error': None}
+
+=== triton
+{'status': 'ok', 'wall_ms': 201.08549319993472, 'busy_ms': 199.79049700000024, 'launches': 2167.0, 'error': None}
+
+=== compile
+{'status': 'ok', 'wall_ms': 184.1451309999684, 'busy_ms': 182.114227299998, 'launches': 1809.0, 'error': None}
+
+=== int8
+{'status': 'ok', 'wall_ms': 483.331984099641, 'busy_ms': 479.26487870001347, 'launches': 12668.0, 'error': None}
+**SDXL UNet, 1024x1024, one CFG-batched call (batch 2), fp16. GPU: NVIDIA A30, FLOPs per call 13.52 T**
+
+| Config | wall ms | GPU busy ms | GPU idle | launches | attention | norm | conv | gemm | copy | inductor fused | elementwise | other | TFLOP/s (wall) | % of FP16 peak |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| eager | 207.0 | 205.5 | 1% | 2208 | 22.2 (11%) | 14.9 (7%) | 33.7 (16%) | 100.5 (49%) | 4.5 (2%) | 0.0 (0%) | 29.1 (14%) | 0.7 (0%) | 65.3 | 40% |
+| channels_last | 209.7 | 208.5 | 1% | 2157 | 22.1 (11%) | 14.8 (7%) | 25.8 (12%) | 99.7 (48%) | 17.7 (8%) | 0.0 (0%) | 27.8 (13%) | 0.7 (0%) | 64.5 | 39% |
+| triton | 201.1 | 199.8 | 1% | 2167 | 22.2 (11%) | 10.2 (5%) | 33.7 (17%) | 101.1 (51%) | 4.6 (2%) | 0.0 (0%) | 27.3 (14%) | 0.7 (0%) | 67.2 | 41% |
+| compile | 184.1 | 182.1 | 1% | 1809 | 22.5 (12%) | 17.4 (10%) | 32.4 (18%) | 101.1 (56%) | 1.9 (1%) | 6.7 (4%) | 0.1 (0%) | 0.0 (0%) | 73.4 | 45% |
+| int8 | 483.3 | 479.3 | 1% | 12668 | 20.3 (4%) | 13.7 (3%) | 30.5 (6%) | 84.4 (18%) | 115.1 (24%) | 0.0 (0%) | 214.5 (45%) | 0.6 (0%) | 28.0 | 17% |
+
+Times are GPU ms per UNet call (share of GPU busy time). Categories come from kernel names (see `CATEGORIES` in scripts/profile_unet.py); unmatched names are listed in the JSON.
+=== prof_sd15
+
+=== eager
+{'status': 'ok', 'wall_ms': 43.78312439948786, 'busy_ms': 43.25839529999996, 'launches': 1140.0, 'error': None}
+
+=== channels_last
+{'status': 'ok', 'wall_ms': 36.39171889954014, 'busy_ms': 35.54566970000011, 'launches': 1042.0, 'error': None}
+
+=== triton
+{'status': 'ok', 'wall_ms': 42.01102560036816, 'busy_ms': 41.5114678999999, 'launches': 1073.0, 'error': None}
+
+=== compile
+{'status': 'ok', 'wall_ms': 31.97263269976247, 'busy_ms': 30.912113200000015, 'launches': 766.0, 'error': None}
+
+=== int8
+{'status': 'ok', 'wall_ms': 76.05330390069867, 'busy_ms': 74.24334420000014, 'launches': 3494.0, 'error': None}
+**SD15 UNet, 512x512, one CFG-batched call (batch 2), fp16. GPU: NVIDIA A30, FLOPs per call 1.61 T**
+
+| Config | wall ms | GPU busy ms | GPU idle | launches | attention | norm | conv | gemm | copy | inductor fused | elementwise | other | TFLOP/s (wall) | % of FP16 peak |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| eager | 43.8 | 43.3 | 1% | 1140 | 5.9 (14%) | 3.3 (8%) | 17.8 (41%) | 8.1 (19%) | 2.0 (5%) | 0.0 (0%) | 6.0 (14%) | 0.1 (0%) | 36.7 | 22% |
+| channels_last | 36.4 | 35.5 | 2% | 1042 | 6.0 (17%) | 3.4 (10%) | 8.7 (25%) | 7.7 (22%) | 5.1 (14%) | 0.0 (0%) | 4.5 (13%) | 0.2 (0%) | 44.1 | 27% |
+| triton | 42.0 | 41.5 | 1% | 1073 | 5.9 (14%) | 2.0 (5%) | 17.9 (43%) | 8.1 (20%) | 2.1 (5%) | 0.0 (0%) | 5.4 (13%) | 0.1 (0%) | 38.2 | 23% |
+| compile | 32.0 | 30.9 | 3% | 766 | 6.1 (20%) | 3.9 (13%) | 11.8 (38%) | 8.1 (26%) | 0.2 (1%) | 0.8 (3%) | 0.0 (0%) | 0.0 (0%) | 50.2 | 30% |
+| int8 | 76.1 | 74.2 | 2% | 3494 | 5.8 (8%) | 3.3 (4%) | 17.4 (23%) | 7.0 (9%) | 14.2 (19%) | 0.0 (0%) | 26.6 (36%) | 0.1 (0%) | 21.1 | 13% |
+
+Times are GPU ms per UNet call (share of GPU busy time). Categories come from kernel names (see `CATEGORIES` in scripts/profile_unet.py); unmatched names are listed in the JSON.
+=== speed_sd15
+
+=== [0] fp16 + SDPA, eager (baseline)
+[2026-12-15T11:47:58.298] error: *** JOB 60618946 ON hpc3-gpu-24-08 CANCELLED AT 2026-12-15T11:47:58 DUE TO PREEMPTION ***
+
+################ job 60622621 ################
+name, memory.total [MiB], driver_version
+NVIDIA A30, 24576 MiB, 580.82.07
+torch 2.14.1+cu126 | triton 3.8.0
+=== skip tests (done)
+=== skip kernels (done)
+=== skip prof_sdxl (done)
+=== skip prof_sd15 (done)
+=== speed_sd15
+
+=== [0] fp16 + SDPA, eager (baseline)
+{'status': 'ok', 'unet_s_per_step': 0.0450955395004712, 'vae_s': 0.06638703400676604, 'total_s': 0.9755151290155482, 'peak_gb': 2.547791004180908, 'warmup_s': 5.6542472440050915, 'error': None}
+
+=== [1] + cuDNN autotuning
+{'status': 'ok', 'unet_s_per_step': 0.04431283884987351, 'vae_s': 0.06610770999395754, 'total_s': 0.9598200139880646, 'peak_gb': 2.547791004180908, 'warmup_s': 2.5417581270012306, 'error': None}
+
+=== [2] + cuDNN autotuning + channels_last
+{'status': 'ok', 'unet_s_per_step': 0.036741315849940295, 'vae_s': 0.06531729998823721, 'total_s': 0.8075370750011643, 'peak_gb': 2.547791004180908, 'warmup_s': 13.473740970002837, 'error': None}
+
+=== [3] + cuDNN autotuning + Triton GroupNorm
+{'status': 'ok', 'unet_s_per_step': 0.042796785150130745, 'vae_s': 0.04755259100056719, 'total_s': 0.9111567360087065, 'peak_gb': 2.547791004180908, 'warmup_s': 9.213583500997629, 'error': None}
+
+=== [4] torch.compile
+{'status': 'ok', 'unet_s_per_step': 0.03222267474993714, 'vae_s': 0.06629546299518552, 'total_s': 0.7184286910051014, 'peak_gb': 2.547791004180908, 'warmup_s': 46.30318987999635, 'error': None}
+
+=== [5] torch.compile + CUDA graphs
+{'status': 'ok', 'unet_s_per_step': 0.03175724374959828, 'vae_s': 0.06631013999867719, 'total_s': 0.7092190169933019, 'peak_gb': 2.547791004180908, 'warmup_s': 74.23206005099928, 'error': None}
+
+=== [6] torch.compile + CUDA graphs + Triton GN
+[2026-12-15T13:50:10.932] error: *** JOB 60622621 ON hpc3-gpu-k54-03 CANCELLED AT 2026-12-15T13:50:10 DUE TO PREEMPTION ***
+
+################ job 60750533 ################
+name, memory.total [MiB], driver_version
+NVIDIA A30, 24576 MiB, 580.82.07
+torch 2.14.1+cu126 | triton 3.8.0
+=== skip tests (done)
+=== skip kernels (done)
+=== skip prof_sdxl (done)
+=== skip prof_sd15 (done)
+=== speed_sd15
+resuming: rows [0, 1, 2, 3, 4, 5] already done
+
+=== [6] torch.compile + CUDA graphs + Triton GN
+{'status': 'ok', 'unet_s_per_step': 0.031238791000214407, 'vae_s': 0.04905039200093597, 'total_s': 0.682292889978271, 'peak_gb': 2.547791004180908, 'warmup_s': 109.66559230501298, 'error': None}
+
+=== [7] torch.compile + CUDA graphs + channels_last
+{'status': 'ok', 'unet_s_per_step': 0.030101876999833622, 'vae_s': 0.0665957719902508, 'total_s': 0.6758869889308698, 'peak_gb': 2.547791004180908, 'warmup_s': 152.16216782102128, 'error': None}
+
+=== [8] INT8 W8A8, eager
+{'status': 'ok', 'unet_s_per_step': 0.0768799149489496, 'vae_s': 0.06516217603348196, 'total_s': 1.6099806879647076, 'peak_gb': 2.322968006134033, 'warmup_s': 1.8347539069945924, 'error': None}
+
+=== [9] INT8 W8A8 + torch.compile + CUDA graphs
+{'status': 'ok', 'unet_s_per_step': 0.032899768149945885, 'vae_s': 0.06576042104279622, 'total_s': 0.7318577720434405, 'peak_gb': 2.322968006134033, 'warmup_s': 107.40215398999862, 'error': None}
+
+=== [10] torch.compile, one full-UNet graph
+{'status': 'ok', 'unet_s_per_step': 0.03292270544916391, 'vae_s': 0.06631500303046778, 'total_s': 0.7321341029601172, 'peak_gb': 2.547791004180908, 'warmup_s': 28.969987610005774, 'error': None}
+**SD15 512x512, 20 DPM-Solver++(2M) steps, CFG on, fp16, median of 3 runs. GPU: NVIDIA A30, torch 2.14.1+cu126, triton 3.8.0**
+
+| # | Configuration | UNet s/step | Speed-up | VAE s | Total s | Peak VRAM (GiB) | UNet weights (GiB) | Warm-up s | PSNR vs baseline (dB) | Status |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 0 | fp16 + SDPA, eager (baseline) | 0.045 | 1.00x | 0.07 | 0.98 | 2.55 | 1.60 | 6 | identical | ok |
+| 1 | + cuDNN autotuning | 0.044 | 1.02x | 0.07 | 0.96 | 2.55 | 1.60 | 3 | 46.6 | ok |
+| 2 | + cuDNN autotuning + channels_last | 0.037 | 1.23x | 0.07 | 0.81 | 2.55 | 1.60 | 13 | 49.2 | ok |
+| 3 | + cuDNN autotuning + Triton GroupNorm | 0.043 | 1.05x | 0.05 | 0.91 | 2.55 | 1.60 | 9 | 48.7 | ok |
+| 4 | torch.compile | 0.032 | 1.40x | 0.07 | 0.72 | 2.55 | 1.60 | 46 | 44.1 | ok |
+| 5 | torch.compile + CUDA graphs | 0.032 | 1.42x | 0.07 | 0.71 | 2.55 | 1.60 | 74 | 44.1 | ok |
+| 6 | torch.compile + CUDA graphs + Triton GN | 0.031 | 1.44x | 0.05 | 0.68 | 2.55 | 1.60 | 110 | 48.4 | ok |
+| 7 | torch.compile + CUDA graphs + channels_last | 0.030 | 1.50x | 0.07 | 0.68 | 2.55 | 1.60 | 152 | 47.3 | ok |
+| 8 | INT8 W8A8, eager | 0.077 | 0.59x | 0.07 | 1.61 | 2.32 | 1.38 | 2 | 18.3 | ok |
+| 9 | INT8 W8A8 + torch.compile + CUDA graphs | 0.033 | 1.37x | 0.07 | 0.73 | 2.32 | 1.38 | 107 | 17.7 | ok |
+| 10 | torch.compile, one full-UNet graph | 0.033 | 1.37x | 0.07 | 0.73 | 2.55 | 1.60 | 29 | 49.6 | ok |
+=== speed_sdxl
+
+=== [0] fp16 + SDPA, eager (baseline)
+{'status': 'ok', 'unet_s_per_step': 0.2146802043513162, 'vae_s': 0.8728534689871594, 'total_s': 5.178518828004599, 'peak_gb': 7.619200706481934, 'warmup_s': 2.54155368701322, 'error': None}
+
+=== [1] + cuDNN autotuning
+[2026-12-18T11:25:56.995] error: *** JOB 60750533 ON hpc3-gpu-l54-00 CANCELLED AT 2026-12-18T11:25:56 DUE TO PREEMPTION ***
+
+################ job 60750534 ################
+name, memory.total [MiB], driver_version
+NVIDIA A30, 24576 MiB, 580.82.07
+torch 2.14.1+cu126 | triton 3.8.0
+=== skip tests (done)
+=== skip kernels (done)
+=== skip prof_sdxl (done)
+=== skip prof_sd15 (done)
+=== skip speed_sd15 (done)
+=== speed_sdxl
+resuming: rows [0] already done
+
+=== [1] + cuDNN autotuning
+{'status': 'ok', 'unet_s_per_step': 0.20636566620087252, 'vae_s': 0.8267261409782805, 'total_s': 4.965703748981468, 'peak_gb': 7.807799339294434, 'warmup_s': 6.6212930959882215, 'error': None}
+
+=== [2] + cuDNN autotuning + channels_last
+{'status': 'ok', 'unet_s_per_step': 0.20953273375052958, 'vae_s': 0.8257868619984947, 'total_s': 5.028490577999037, 'peak_gb': 7.807799339294434, 'warmup_s': 12.328994800976943, 'error': None}
+
+=== [3] + cuDNN autotuning + Triton GroupNorm
+{'status': 'ok', 'unet_s_per_step': 0.19986724199843592, 'vae_s': 0.6771406310144812, 'total_s': 4.6864698399440385, 'peak_gb': 7.807799339294434, 'warmup_s': 11.119144814962056, 'error': None}
+
+=== [4] torch.compile
+{'status': 'ok', 'unet_s_per_step': 0.1845609792508185, 'vae_s': 0.8275791660416871, 'total_s': 4.532409320934676, 'peak_gb': 7.807799339294434, 'warmup_s': 50.817422466003336, 'error': None}
+
+=== [5] torch.compile + CUDA graphs
+[2026-12-18T11:36:05.029] error: *** JOB 60750534 ON hpc3-gpu-l54-09 CANCELLED AT 2026-12-18T11:36:05 DUE TO PREEMPTION ***
+
+################ job 60750535 ################
+name, memory.total [MiB], driver_version
+NVIDIA A30, 24576 MiB, 580.82.07
+torch 2.14.1+cu126 | triton 3.8.0
+=== skip tests (done)
+=== skip kernels (done)
+=== skip prof_sdxl (done)
+=== skip prof_sd15 (done)
+=== skip speed_sd15 (done)
+=== speed_sdxl
+resuming: rows [0, 1, 2, 3, 4] already done
+
+=== [5] torch.compile + CUDA graphs
+{'status': 'ok', 'unet_s_per_step': 0.1869875302480068, 'vae_s': 0.8429647979792207, 'total_s': 4.595676739001647, 'peak_gb': 7.807799339294434, 'warmup_s': 87.07351882598596, 'error': None}
+
+=== [6] torch.compile + CUDA graphs + Triton GN
+{'status': 'ok', 'unet_s_per_step': 0.18608158860006369, 'vae_s': 0.6898497940273955, 'total_s': 4.427264758036472, 'peak_gb': 7.807799339294434, 'warmup_s': 347.91075138299493, 'error': None}
+
+=== [7] torch.compile + CUDA graphs + channels_last
+{'status': 'ok', 'unet_s_per_step': 0.18722037025145255, 'vae_s': 0.84376755397534, 'total_s': 4.606478087080177, 'peak_gb': 7.807799339294434, 'warmup_s': 148.47208089899505, 'error': None}
+
+=== [8] INT8 W8A8, eager
+{'status': 'ok', 'unet_s_per_step': 0.4910013552493183, 'vae_s': 0.8444236050127074, 'total_s': 10.678143743018154, 'peak_gb': 5.740410804748535, 'warmup_s': 7.136901355988812, 'error': None}
+
+=== [9] INT8 W8A8 + torch.compile + CUDA graphs
+{'status': 'ok', 'unet_s_per_step': 0.19058306989900303, 'vae_s': 0.839630221016705, 'total_s': 4.667634570971131, 'peak_gb': 5.740410804748535, 'warmup_s': 1040.4952243510052, 'error': None}
+
+=== [10] torch.compile, one full-UNet graph
+{'status': 'error', 'unet_s_per_step': None, 'vae_s': None, 'total_s': None, 'peak_gb': None, 'warmup_s': None, 'error': 'InternalTorchDynamoError: SystemError: excessive stack use: stack is 3368 deep\n\nSet TORCHDYNAMO_VERBOSE=1 for the internal stack trace (please do this especially if you\'re reporting a bug to PyTorch). For even more developer context, set TORCH_LOGS="+dynamo"\n'}
+**SDXL 1024x1024, 20 DPM-Solver++(2M) steps, CFG on, fp16, median of 3 runs. GPU: NVIDIA A30, torch 2.14.1+cu126, triton 3.8.0**
+
+| # | Configuration | UNet s/step | Speed-up | VAE s | Total s | Peak VRAM (GiB) | UNet weights (GiB) | Warm-up s | PSNR vs baseline (dB) | Status |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 0 | fp16 + SDPA, eager (baseline) | 0.215 | 1.00x | 0.87 | 5.18 | 7.62 | 4.78 | 3 | identical | ok |
+| 1 | + cuDNN autotuning | 0.206 | 1.04x | 0.83 | 4.97 | 7.81 | 4.78 | 7 | 48.9 | ok |
+| 2 | + cuDNN autotuning + channels_last | 0.210 | 1.02x | 0.83 | 5.03 | 7.81 | 4.78 | 12 | 47.4 | ok |
+| 3 | + cuDNN autotuning + Triton GroupNorm | 0.200 | 1.07x | 0.68 | 4.69 | 7.81 | 4.78 | 11 | 48.5 | ok |
+| 4 | torch.compile | 0.185 | 1.16x | 0.83 | 4.53 | 7.81 | 4.78 | 51 | 48.6 | ok |
+| 5 | torch.compile + CUDA graphs | 0.187 | 1.15x | 0.84 | 4.60 | 7.81 | 4.78 | 87 | 47.0 | ok |
+| 6 | torch.compile + CUDA graphs + Triton GN | 0.186 | 1.15x | 0.69 | 4.43 | 7.81 | 4.78 | 348 | 47.2 | ok |
+| 7 | torch.compile + CUDA graphs + channels_last | 0.187 | 1.15x | 0.84 | 4.61 | 7.81 | 4.78 | 148 | 48.1 | ok |
+| 8 | INT8 W8A8, eager | 0.491 | 0.44x | 0.84 | 10.68 | 5.74 | 2.73 | 7 | 32.3 | ok |
+| 9 | INT8 W8A8 + torch.compile + CUDA graphs | 0.191 | 1.13x | 0.84 | 4.67 | 5.74 | 2.73 | 1040 | 32.4 | ok |
+| 10 | torch.compile, one full-UNet graph | - | - | - | - | - | - | - | - | error |
