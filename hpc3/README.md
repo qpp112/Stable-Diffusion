@@ -86,5 +86,12 @@ squeue -u $USER
 
 To start from scratch: `rm -r outputs/speed_done results/*.partial.json`.
 
+### Seed sweep for the showcase images
+
+`sbatch hpc3/seed_sweep.slurm` renders the fox prompts at seeds 0-15 (README gallery settings, and
+fp16 / torch.compile / INT8 at the benchmark settings), writes contact sheets to
+`outputs/seed_sweep/<tag>/` and PSNR-across-seeds tables to `results/seed_sweep_*.md`. Resumable and
+chainable in the same way as the speed job.
+
 Outputs land in `results/` and `outputs/hpc3/`. Copy them to your laptop with
 `rsync -av <ucinetid>@hpc3.rcic.uci.edu:/pub/<ucinetid>/Stable-Diffusion/results/ results/`.
