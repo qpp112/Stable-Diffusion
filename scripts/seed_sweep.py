@@ -96,7 +96,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", choices=["sd15", "sdxl"], default="sdxl")
     ap.add_argument("--checkpoint")
-    ap.add_argument("--tag", required=True, help="name of this sweep (output folder and results file)")
+    ap.add_argument("--tag", help="name of this sweep (output folder and results file); required")
     ap.add_argument("--configs", nargs="+", default=["fp16"], choices=list(CONFIGS))
     ap.add_argument("--prompt", default="a photograph of a red fox in a snowy birch forest, golden hour, 85mm")
     ap.add_argument("--seeds", type=int, default=16, help="seeds 0 .. N-1")
@@ -105,9 +105,11 @@ def main():
     ap.add_argument("--worker", help=argparse.SUPPRESS)
     a = ap.parse_args()
 
-    if a.worker:
+    if a.worker:      # the per-configuration subprocess: gets everything from the JSON, not from flags
         print("RESULT " + json.dumps(worker(json.loads(a.worker))), flush=True)
         return
+    if not a.tag:
+        ap.error("--tag is required")
 
     size = a.size or (1024 if a.model == "sdxl" else 512)
     base = os.path.join(ROOT, "outputs", "seed_sweep", a.tag)
