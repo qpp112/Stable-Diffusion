@@ -197,7 +197,8 @@ feed-forward, and SDXL's linear proj_in/proj_out.
 | peak VRAM (fp16 with cuDNN autotuning -> INT8) | 7.81 -> **5.74 GiB** | 2.55 -> 2.32 GiB |
 | UNet ms per step: eager INT8 | 491.0 (0.44x) | 76.9 (0.59x) |
 | UNet ms per step: INT8 + compile + CUDA graphs | 190.6 (1.13x) | 32.9 (1.37x) |
-| image PSNR vs fp16 eager | 32.4 dB | 17.7 dB |
+| image PSNR vs fp16 eager, seed 0 | 32.4 dB | 17.7 dB |
+| image PSNR vs fp16 eager, mean over seeds 0-15 (INT8 eager) | 29.8 dB | 19.0 dB |
 | one-time compile cost | 1,040 s | 107 s |
 
 - **Eager INT8 is slow** because quantizing and rescaling the activations runs as hundreds of small
@@ -206,13 +207,19 @@ feed-forward, and SDXL's linear proj_in/proj_out.
   kernels picked for these shapes use 64x64 and 128x64 tiles, smaller than the FP16 kernels'
   128x128 and 160x128, which is a likely reason. So even fused, INT8 lands at fp16 speed; its real
   benefit here is memory: 2 GiB less for the SDXL UNet.
-- **Quality**: for reference, the noise floor between equivalent fp16 configurations (different
-  cuDNN algorithms, Inductor kernels) is 44-50 dB, because tiny differences grow over 20 steps.
-  SDXL's INT8 image is nearly identical to fp16 (32 dB). SD 1.5's keeps the scene and the quality but
-  changes details: the snow turns into frosted grass and the fox's pose shifts. Judging INT8 fairly
-  needs a distribution metric such as FID rather than one image.
+- **Quality across 16 seeds** (`scripts/seed_sweep.py`; [`results/seed_sweep_sd15_bench.md`](../results/seed_sweep_sd15_bench.md),
+  [`results/seed_sweep_sdxl_bench.md`](../results/seed_sweep_sdxl_bench.md)). For reference, compiled
+  images average 44.4 dB PSNR against eager fp16 on SD 1.5 (range 32-54) and 43.2 dB on SDXL (32-50):
+  the same picture, with tiny arithmetic differences that grow over 20 steps. INT8 averages 29.8 dB on
+  SDXL (22-36): close, with small changes in fur and texture. On SD 1.5 it averages 19.0 dB (16-25):
+  scene, pose and quality stay, but details such as the snow and the ground change. Judging INT8
+  fairly needs a distribution metric such as FID rather than PSNR.
 
 ![fp16 vs compiled vs INT8 images](../assets/speed_image_check.jpg)
+
+*Each row uses one seed (SD 1.5: seed 10, SDXL: seed 1), picked from the 16-seed sweep for clearly
+visible legs: at seed 0 both foxes have only three visible legs, in the fp16 reference too, so that
+is the model, not the optimisations. PSNR is against the fp16 image in the same row.*
 
 ## 5. Reproduce
 
@@ -223,6 +230,7 @@ python scripts/benchmark_kernels.py                             # GroupNorm kern
 python scripts/profile_unet.py --model sdxl --size 1024         # time by kernel category
 python scripts/benchmark_speed.py --model sdxl --size 1024      # end-to-end ladder (--autotune adds max-autotune)
 python scripts/benchmark_speed.py --model sd15 --size 512
+sbatch hpc3/seed_sweep.slurm                                    # 16 seeds: fp16 / compile / INT8 images + PSNR
 ```
 
 On HPC3's free-gpu partition, jobs were preempted after 10-25 minutes; the results above were
